@@ -7,6 +7,7 @@ import pandas as pd
 
 from config import DEFAULT_STOCK, DEFAULT_START, DEFAULT_END
 from data.fetcher import get_history
+from data.intraday import get_hist_min, get_intraday, get_ticks, batch_get_hist_min, split_morning_afternoon
 from analysis.indicators import add_all_indicators
 from analysis.pattern import detect_patterns
 from strategy.signals import golden_cross_signal, macd_cross_signal, rsi_signal
@@ -76,6 +77,46 @@ def cmd_plot(args):
     plot_kline(df, title=f"{args.symbol} K 线图")
 
 
+def cmd_minute(args):
+    """获取分钟数据"""
+    print(f"\n⏱ 正在获取 {args.symbol} {args.period}分钟 K 线...")
+    df = get_hist_min(
+        symbol=args.symbol,
+        period=args.period,
+        start_date=args.start or args.s or "",
+        end_date=args.end or args.e or "",
+        adjust=args.adjust or "qfq",
+    )
+    if df.empty:
+        print("  无数据")
+        return
+    print(f"  共 {len(df)} 条记录")
+    print(df.tail(args.n).to_string())
+
+
+def cmd_intraday(args):
+    """获取当日实时分时数据"""
+    print(f"\n⏱ 正在获取 {args.symbol} 当日分时数据...")
+    df = get_intraday(args.symbol)
+    if df.empty:
+        print("  无数据（非交易时段或休市）")
+        return
+    print(f"  共 {len(df)} 条记录")
+    pd.set_option("display.width", 120)
+    print(df.tail(args.n).to_string())
+
+    # 上下午分拆
+    if args.split:
+        try:
+            df_idx = df.copy()
+            df_idx["time"] = pd.to_datetime(df_idx["time"])
+            df_idx.set_index("time", inplace=True)
+            morning, afternoon = split_morning_afternoon(df_idx)
+            print(f"\n  上午 {len(morning)} 条 / 下午 {len(afternoon)} 条")
+        except Exception:
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser(description="Stock Analysis — 股票分析工具箱")
     parser.add_argument("symbol", nargs="?", default=DEFAULT_STOCK, help="股票代码（默认 600519）")
@@ -88,8 +129,19 @@ def main():
     bt = sub.add_parser("backtest", help="策略回测")
     bt.add_argument("--strategy", default="golden", choices=["golden", "macd", "rsi"],
                     help="策略类型：golden(金叉死叉), macd(MACD金叉死叉), rsi(RSI超买超卖)")
-
     sub.add_parser("plot", help="绘制 K 线图")
+
+    # 分时数据子命令
+    min_cmd = sub.add_parser("minute", help="获取分钟 K 线数据")
+    min_cmd.add_argument("-p", "--period", default="5", choices=["1", "5", "15", "30", "60"],
+                         help="分钟级别（默认 5）")
+    min_cmd.add_argument("-a", "--adjust", default="qfq", choices=["", "qfq", "hfq"],
+                         help="复权方式")
+    min_cmd.add_argument("-n", type=int, default=10, help="显示行数")
+
+    intra_cmd = sub.add_parser("intraday", help="获取当日实时分时数据")
+    intra_cmd.add_argument("-n", type=int, default=20, help="显示行数")
+    intra_cmd.add_argument("--split", action="store_true", help="显示上下午拆分")
 
     args = parser.parse_args()
 
@@ -102,6 +154,10 @@ def main():
         cmd_backtest(args)
     elif args.mode == "plot":
         cmd_plot(args)
+    elif args.mode == "minute":
+        cmd_minute(args)
+    elif args.mode == "intraday":
+        cmd_intraday(args)
     else:
         parser.print_help()
 
